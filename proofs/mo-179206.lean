@@ -1,646 +1,378 @@
 import OMAStatements.S_mo_179206
+import Mathlib
 
-/-!
-Proof of MathOverflow 179206:
-The maximum total revenue of `M` sequential auctions over `N` bidders with non-negative
-valuations `v i j ≥ 0` equals the maximum weight of a bipartite matching between bidders
-and items.
--/
-
-namespace OMA.Proof_mo_179206
+-- Problem: mo-179206, maximum revenue in sequential auctions equals maximum bipartite matching.
+-- Credit: @edzhuang
 
 open OMA.S_mo_179206
 
-/-- A bipartite matching restricted to subsets `A` of bidders and `B` of items. -/
-private def IsMatchingOn {N M : ℕ} (A : Finset (Fin N)) (B : Finset (Fin M))
-    (X : Finset (Fin N × Fin M)) : Prop :=
-  IsMatching X ∧ ∀ p ∈ X, p.1 ∈ A ∧ p.2 ∈ B
+namespace MO179206
 
-/-- `X` is a maximum-weight bipartite matching restricted to `(A, B)`. -/
-private def IsMaxMatchingOn {N M : ℕ} (A : Finset (Fin N)) (B : Finset (Fin M))
-    (v : Fin N → Fin M → ℝ) (X : Finset (Fin N × Fin M)) : Prop :=
-  IsMatchingOn A B X ∧ ∀ Y : Finset (Fin N × Fin M), IsMatchingOn A B Y →
-    matchingWeight v Y ≤ matchingWeight v X
+variable {N M : ℕ}
 
-/-- Sequential validity of a winner assignment `win` along a list `L` of items,
-starting from active bidder set `A`. -/
-private def ValidRunSeq {N M : ℕ} (v : Fin N → Fin M → ℝ) (A : Finset (Fin N)) :
-    List (Fin M) → (Fin M → Option (Fin N)) → Prop
-  | [], _ => True
-  | j :: js, win =>
-      (match win j with
-      | none => A = ∅
-      | some w => w ∈ A ∧ ∀ i ∈ A, v i j ≤ v w j) ∧
-      ValidRunSeq v (match win j with | none => A | some w => A.erase w) js win
+open Classical in
+/-- In a maximum-weight matching `X`, every nonempty `S ⊆ X` has a pair whose bidder values its
+item at least as much as every bidder outside `X \ S` does. Otherwise either an unmatched bidder
+could replace a matched one, or rotating bidders along a cycle of improvements would give a
+heavier matching. -/
+theorem dominant (v : Fin N → Fin M → ℝ) (X : Finset (Fin N × Fin M)) (hX : IsMaxMatching v X)
+    (S : Finset (Fin N × Fin M)) (hSX : S ⊆ X) (hne : S.Nonempty) :
+    ∃ p ∈ S, ∀ i : Fin N, (∀ q ∈ X \ S, q.1 ≠ i) → v i p.2 ≤ v p.1 p.2 := by
+  have : Nonempty (Fin N × Fin M) := ⟨hne.choose⟩
+  have : Nonempty (Fin N) := ⟨hne.choose.1⟩
+  by_contra hcon
+  push Not at hcon
+  choose! g hg1 hg2 using hcon
+  obtain ⟨⟨hX1, hX2⟩, hXmax⟩ := hX
+  by_cases hun : ∃ p ∈ S, ∀ q ∈ X, q.1 ≠ g p
+  · obtain ⟨p, hpS, hp⟩ := hun
+    have hpX := hSX hpS
+    have hnot : ((g p, p.2) : Fin N × Fin M) ∉ X.erase p := fun h =>
+      hp _ (Finset.mem_of_mem_erase h) rfl
+    have hYm : IsMatching (insert (g p, p.2) (X.erase p)) := by
+      have key : ∀ a ∈ X.erase p, a.1 ≠ g p ∧ a.2 ≠ p.2 := by
+        intro a ha
+        have haX := Finset.mem_of_mem_erase ha
+        have hap := Finset.ne_of_mem_erase ha
+        exact ⟨hp a haX, fun h => hap (hX2 a haX p hpX h)⟩
+      constructor
+      · intro a ha b hb hab
+        rcases Finset.mem_insert.1 ha with rfl | ha <;> rcases Finset.mem_insert.1 hb with rfl | hb
+        · rfl
+        · exact absurd hab.symm (key b hb).1
+        · exact absurd hab (key a ha).1
+        · exact hX1 a (Finset.mem_of_mem_erase ha) b (Finset.mem_of_mem_erase hb) hab
+      · intro a ha b hb hab
+        rcases Finset.mem_insert.1 ha with rfl | ha <;> rcases Finset.mem_insert.1 hb with rfl | hb
+        · rfl
+        · exact absurd hab.symm (key b hb).2
+        · exact absurd hab (key a ha).2
+        · exact hX2 a (Finset.mem_of_mem_erase ha) b (Finset.mem_of_mem_erase hb) hab
+    have h1 := hXmax _ hYm
+    have h2 : matchingWeight v (insert (g p, p.2) (X.erase p)) + v p.1 p.2 =
+        matchingWeight v X + v (g p) p.2 := by
+      unfold matchingWeight
+      rw [Finset.sum_insert hnot, ← Finset.sum_erase_add _ _ hpX]
+      ring
+    linarith [hg2 p hpS]
+  · push Not at hun
+    choose! f hfX hf1 using hun
+    have hfS : ∀ p ∈ S, f p ∈ S := by
+      intro p hp
+      by_contra h
+      exact hg1 p hp (f p) (Finset.mem_sdiff.2 ⟨hfX p hp, h⟩) (hf1 p hp)
+    obtain ⟨T, hT, hTmin⟩ := Finset.exists_min_image
+      ((S.powerset).filter (fun T => T.Nonempty ∧ ∀ p ∈ T, f p ∈ T)) Finset.card
+      ⟨S, by simp only [Finset.mem_filter, Finset.mem_powerset]; exact ⟨subset_rfl, hne, hfS⟩⟩
+    simp only [Finset.mem_filter, Finset.mem_powerset] at hT hTmin
+    obtain ⟨hTS, hTne, hTf⟩ := hT
+    have hsurj : T.image f = T := by
+      apply Finset.eq_of_subset_of_card_le
+      · intro x hx
+        obtain ⟨y, hy, rfl⟩ := Finset.mem_image.1 hx
+        exact hTf y hy
+      · apply hTmin
+        refine ⟨fun x hx => ?_, hTne.image f, ?_⟩
+        · obtain ⟨y, hy, rfl⟩ := Finset.mem_image.1 hx
+          exact hTS (hTf y hy)
+        · intro x hx
+          obtain ⟨y, hy, rfl⟩ := Finset.mem_image.1 hx
+          exact Finset.mem_image_of_mem f (hTf y hy)
+    have hinj : Set.InjOn f T := Finset.card_image_iff.1 (by rw [hsurj])
+    have hTX : T ⊆ X := hTS.trans hSX
+    -- the rotated matching
+    set Z := T.image (fun p => (g p, p.2)) with hZ
+    have hZinj : Set.InjOn (fun p : Fin N × Fin M => (g p, p.2)) T := by
+      intro p hp q hq h
+      exact hX2 p (hTX hp) q (hTX hq) (by simpa using congrArg Prod.snd h)
+    have hdisj : Disjoint (X \ T) Z := by
+      rw [Finset.disjoint_left]
+      intro a ha haZ
+      obtain ⟨p, hp, rfl⟩ := Finset.mem_image.1 haZ
+      have := hX2 _ (Finset.mem_sdiff.1 ha).1 p (hTX hp) rfl
+      exact (Finset.mem_sdiff.1 ha).2 (by rw [this]; exact hp)
+    have hYm : IsMatching ((X \ T) ∪ Z) := by
+      constructor
+      · intro a ha b hb hab
+        rcases Finset.mem_union.1 ha with ha | ha <;> rcases Finset.mem_union.1 hb with hb | hb
+        · exact hX1 a (Finset.mem_sdiff.1 ha).1 b (Finset.mem_sdiff.1 hb).1 hab
+        · obtain ⟨q, hq, rfl⟩ := Finset.mem_image.1 hb
+          have : a = f q := hX1 a (Finset.mem_sdiff.1 ha).1 (f q) (hfX q (hTS hq))
+            (by rw [hab, hf1 q (hTS hq)])
+          exact absurd (this ▸ hTf q hq) (Finset.mem_sdiff.1 ha).2
+        · obtain ⟨q, hq, rfl⟩ := Finset.mem_image.1 ha
+          have : b = f q := hX1 b (Finset.mem_sdiff.1 hb).1 (f q) (hfX q (hTS hq))
+            (by rw [← hab, hf1 q (hTS hq)])
+          exact absurd (this ▸ hTf q hq) (Finset.mem_sdiff.1 hb).2
+        · obtain ⟨p, hp, rfl⟩ := Finset.mem_image.1 ha
+          obtain ⟨q, hq, rfl⟩ := Finset.mem_image.1 hb
+          have hfpq : f p = f q := hX1 _ (hfX p (hTS hp)) _ (hfX q (hTS hq))
+            (by rw [hf1 p (hTS hp), hf1 q (hTS hq)]; exact hab)
+          rw [hinj hp hq hfpq]
+      · intro a ha b hb hab
+        rcases Finset.mem_union.1 ha with ha | ha <;> rcases Finset.mem_union.1 hb with hb | hb
+        · exact hX2 a (Finset.mem_sdiff.1 ha).1 b (Finset.mem_sdiff.1 hb).1 hab
+        · obtain ⟨q, hq, rfl⟩ := Finset.mem_image.1 hb
+          have : a = q := hX2 a (Finset.mem_sdiff.1 ha).1 q (hTX hq) hab
+          exact absurd (this ▸ hq) (Finset.mem_sdiff.1 ha).2
+        · obtain ⟨q, hq, rfl⟩ := Finset.mem_image.1 ha
+          have : b = q := hX2 b (Finset.mem_sdiff.1 hb).1 q (hTX hq) hab.symm
+          exact absurd (this ▸ hq) (Finset.mem_sdiff.1 hb).2
+        · obtain ⟨p, hp, rfl⟩ := Finset.mem_image.1 ha
+          obtain ⟨q, hq, rfl⟩ := Finset.mem_image.1 hb
+          rw [hX2 p (hTX hp) q (hTX hq) hab]
+    have h1 := hXmax _ hYm
+    have hlt : ∑ p ∈ T, v p.1 p.2 < ∑ p ∈ T, v (g p) p.2 :=
+      Finset.sum_lt_sum_of_nonempty hTne (fun p hp => hg2 p (hTS hp))
+    have h2 : matchingWeight v ((X \ T) ∪ Z) = ∑ q ∈ X \ T, v q.1 q.2 + ∑ p ∈ T, v (g p) p.2 := by
+      unfold matchingWeight
+      rw [Finset.sum_union hdisj, hZ, Finset.sum_image hZinj]
+    have h3 : matchingWeight v X = ∑ q ∈ X \ T, v q.1 q.2 + ∑ p ∈ T, v p.1 p.2 := by
+      unfold matchingWeight
+      rw [Finset.sum_sdiff hTX]
+    linarith
 
-private lemma exists_max_matching {N M : ℕ} (v : Fin N → Fin M → ℝ) :
-    ∃ X : Finset (Fin N × Fin M), IsMaxMatching v X := by
-  classical
-  let S : Finset (Finset (Fin N × Fin M)) := Finset.univ.filter IsMatching
-  have hne : S.Nonempty := ⟨∅, Finset.mem_filter.mpr ⟨Finset.mem_univ _, by simp [IsMatching]⟩⟩
-  obtain ⟨X, hXS, hXmax⟩ := S.exists_max_image (matchingWeight v) hne
-  refine ⟨X, (Finset.mem_filter.mp hXS).2, fun Y hY => ?_⟩
-  exact hXmax Y (Finset.mem_filter.mpr ⟨Finset.mem_univ _, hY⟩)
-
-private lemma upper_bound {N M : ℕ} (v : Fin N → Fin M → ℝ)
-    {X : Finset (Fin N × Fin M)} (hMax : IsMaxMatching v X)
-    (σ : Equiv.Perm (Fin M)) (winners : Fin M → Option (Fin N))
-    (hRun : ValidAuctionRun v σ winners) :
-    auctionRevenue v σ winners ≤ matchingWeight v X := by
-  classical
-  let f : Fin M → Finset (Fin N × Fin M) := fun t =>
-    match winners t with
-    | none => ∅
-    | some w => {(w, σ t)}
-  let Y : Finset (Fin N × Fin M) := Finset.univ.biUnion f
-  have hDisj : Set.PairwiseDisjoint (Finset.univ : Finset (Fin M)) f := by
-    intro s _ t _ hst
-    dsimp [Function.onFun]
-    rw [Finset.disjoint_left]
-    intro p hps hpt
-    cases hs : winners s <;> cases ht : winners t
-    · simp [f, hs] at hps
-    · simp [f, hs] at hps
-    · simp [f, ht] at hpt
-    · simp only [f, hs, ht, Finset.mem_singleton] at hps hpt
-      have hσ : σ s = σ t := congrArg Prod.snd (hps.symm.trans hpt)
-      exact hst (σ.injective hσ)
-  have hYmatch : IsMatching Y := by
-    constructor
-    · intro a ha b hb hab
-      rw [Finset.mem_biUnion] at ha hb
-      obtain ⟨s, _, has⟩ := ha
-      obtain ⟨t, _, hbt⟩ := hb
-      cases hs : winners s <;> simp [f, hs] at has
-      cases ht : winners t <;> simp [f, ht] at hbt
-      subst has hbt
-      rcases lt_trichotomy s t with hst | rfl | hts
-      · have hrt := hRun t
-        simp only [ht] at hrt
-        exact absurd (hs ▸ congrArg some hab) (hrt.1 s hst)
-      · rw [hs] at ht
-        cases ht
-        rfl
-      · have hrs := hRun s
-        simp only [hs] at hrs
-        exact absurd (ht ▸ congrArg some hab.symm) (hrs.1 t hts)
-    · intro a ha b hb hab
-      rw [Finset.mem_biUnion] at ha hb
-      obtain ⟨s, _, has⟩ := ha
-      obtain ⟨t, _, hbt⟩ := hb
-      cases hs : winners s <;> simp [f, hs] at has
-      cases ht : winners t <;> simp [f, ht] at hbt
-      subst has hbt
-      have hst : s = t := σ.injective hab
-      subst hst
-      rw [hs] at ht
-      cases ht
-      rfl
-  have hWeight : matchingWeight v Y = auctionRevenue v σ winners := by
-    unfold matchingWeight auctionRevenue
-    rw [Finset.sum_biUnion (fun s _ t _ hst => hDisj (Finset.mem_univ s) (Finset.mem_univ t) hst)]
-    refine Finset.sum_congr rfl fun t _ => ?_
-    cases ht : winners t <;> simp [f, ht]
-  rw [← hWeight]
-  exact hMax.2 Y hYmatch
-
-private lemma cycle_gives_strict_winner {N M : ℕ} {A : Finset (Fin N)} {B : Finset (Fin M)}
-    {v : Fin N → Fin M → ℝ} {X : Finset (Fin N × Fin M)}
-    (hMax : IsMaxMatchingOn A B v X) (hXne : X.Nonempty) :
-    ∃ p ∈ X, ∀ i ∈ A, v i p.2 ≤ v p.1 p.2 := by
-  classical
-  by_contra hAll
-  push Not at hAll
-  have hStep : ∀ p : Fin N × Fin M, p ∈ X → ∃ q ∈ X, v p.1 p.2 < v q.1 p.2 := by
-    intro p hp
-    obtain ⟨i, hiA, hiLt⟩ := hAll p hp
-    by_cases hiMatched : ∃ q ∈ X, q.1 = i
-    · obtain ⟨q, hqX, hq1⟩ := hiMatched
-      exact ⟨q, hqX, hq1 ▸ hiLt⟩
-    · exfalso
-      let Y := insert (i, p.2) (X.erase p)
-      have hY : IsMatchingOn A B Y := by
-        refine ⟨⟨?_, ?_⟩, ?_⟩
-        · intro a ha b hb hab
-          rw [Finset.mem_insert, Finset.mem_erase] at ha hb
-          rcases ha with rfl | ⟨_, haX⟩ <;> rcases hb with rfl | ⟨_, hbX⟩
-          · rfl
-          · exact absurd hab.symm (fun h => hiMatched ⟨b, hbX, h⟩)
-          · exact absurd hab (fun h => hiMatched ⟨a, haX, h⟩)
-          · exact hMax.1.1.1 a haX b hbX hab
-        · intro a ha b hb hab
-          rw [Finset.mem_insert, Finset.mem_erase] at ha hb
-          rcases ha with rfl | ⟨hne, haX⟩ <;> rcases hb with rfl | ⟨hne', hbX⟩
-          · rfl
-          · exact absurd (hMax.1.1.2 b hbX p hp hab.symm) hne'
-          · exact absurd (hMax.1.1.2 a haX p hp hab) hne
-          · exact hMax.1.1.2 a haX b hbX hab
-        · intro q hq
-          rw [Finset.mem_insert, Finset.mem_erase] at hq
-          rcases hq with rfl | ⟨_, hqX⟩
-          · exact ⟨hiA, (hMax.1.2 p hp).2⟩
-          · exact hMax.1.2 q hqX
-      have hNotMem : (i, p.2) ∉ X.erase p := by
-        intro hmem
-        exact hiMatched ⟨(i, p.2), (Finset.mem_erase.mp hmem).2, rfl⟩
-      have hWt : matchingWeight v Y = matchingWeight v X - v p.1 p.2 + v i p.2 := by
-        unfold matchingWeight
-        rw [Finset.sum_insert hNotMem, Finset.sum_erase_eq_sub hp]
-        ring
-      have hLe := hMax.2 Y hY
-      linarith
-  let f : Fin N × Fin M → Fin N × Fin M := fun p =>
-    if hp : p ∈ X then Classical.choose (hStep p hp) else p
-  have hf_mem : ∀ {p}, p ∈ X → f p ∈ X := fun {p} hp => by
-    simp only [f, dif_pos hp]
-    exact (Classical.choose_spec (hStep p hp)).1
-  have hf_lt : ∀ {p}, p ∈ X → v p.1 p.2 < v (f p).1 p.2 := fun {p} hp => by
-    simp only [f, dif_pos hp]
-    exact (Classical.choose_spec (hStep p hp)).2
-  have hf_iter_mem : ∀ k : ℕ, ∀ {p}, p ∈ X → (f^[k]) p ∈ X := by
-    intro k p hp
-    induction k generalizing p with
-    | zero => exact hp
-    | succ k ih =>
-      rw [Function.iterate_succ_apply']
-      exact hf_mem (ih hp)
-  obtain ⟨p₀, hp₀⟩ := hXne
-  have hExCycle : ∃ r : ℕ, 0 < r ∧ ∃ q ∈ X, (f^[r]) q = q := by
-    let g : ℕ → Fin N × Fin M := fun k => (f^[k]) p₀
-    have hMaps : ∀ k ∈ Finset.range (X.card + 1), g k ∈ X :=
-      fun k _ => hf_iter_mem k hp₀
-    have hCard : X.card < (Finset.range (X.card + 1)).card := by
-      rw [Finset.card_range]; omega
-    obtain ⟨a, ha, b, hb, hab, heq⟩ := Finset.exists_ne_map_eq_of_card_lt_of_maps_to hCard hMaps
-    rcases lt_or_gt_of_ne hab with hlt | hgt
-    · refine ⟨b - a, Nat.sub_pos_of_lt hlt, g a, hf_iter_mem a hp₀, ?_⟩
-      rw [← Function.iterate_add_apply, Nat.sub_add_cancel hlt.le]
-      exact heq.symm
-    · refine ⟨a - b, Nat.sub_pos_of_lt hgt, g b, hf_iter_mem b hp₀, ?_⟩
-      rw [← Function.iterate_add_apply, Nat.sub_add_cancel hgt.le]
-      exact heq
-  let r := Nat.find hExCycle
-  have hr_spec : 0 < r ∧ ∃ q ∈ X, (f^[r]) q = q := Nat.find_spec hExCycle
-  have hr_pos : 0 < r := hr_spec.1
-  obtain ⟨q₀, hq₀X, hq₀Fix⟩ := hr_spec.2
-  let c : Fin r → Fin N × Fin M := fun t => (f^[t.1]) q₀
-  have hc_mem : ∀ t : Fin r, c t ∈ X := fun t => hf_iter_mem t.1 hq₀X
-  have hc_inj : Function.Injective c := by
-    intro s t hst
-    wlog hle : s.1 ≤ t.1 generalizing s t
-    · exact (this hst.symm (le_of_not_ge hle)).symm
-    by_cases heq : s.1 = t.1
-    · exact Fin.ext heq
-    · exfalso
-      have hlt : s.1 < t.1 := lt_of_le_of_ne hle heq
-      have hsub_pos : 0 < t.1 - s.1 := Nat.sub_pos_of_lt hlt
-      have hsub_lt : t.1 - s.1 < r := by omega
-      have hfix : (f^[t.1 - s.1]) (c s) = c s := by
-        dsimp [c]
-        rw [← Function.iterate_add_apply, Nat.sub_add_cancel hlt.le]
-        exact hst.symm
-      exact Nat.find_min hExCycle hsub_lt ⟨hsub_pos, c s, hc_mem s, hfix⟩
-  let next : Fin r → Fin r := fun t => ⟨(t.1 + 1) % r, Nat.mod_lt _ hr_pos⟩
-  have hc_next : ∀ t : Fin r, c (next t) = f (c t) := by
-    intro t
-    dsimp [c, next]
-    by_cases hlast : t.1 + 1 = r
-    · simp [hlast, hq₀Fix, ← Function.iterate_succ_apply']
-    · have hlt : t.1 + 1 < r := lt_of_le_of_ne t.2 hlast
-      rw [Nat.mod_eq_of_lt hlt, Function.iterate_succ_apply']
-  let rot : Fin r → Fin N × Fin M := fun t => ((f (c t)).1, (c t).2)
-  have hrot_inj : Function.Injective rot := by
-    intro s t hst
-    have h2 : (c s).2 = (c t).2 := by simpa [rot] using congrArg Prod.snd hst
-    exact hc_inj (hMax.1.1.2 (c s) (hc_mem s) (c t) (hc_mem t) h2)
-  let C : Finset (Fin N × Fin M) := Finset.univ.image c
-  let R : Finset (Fin N × Fin M) := Finset.univ.image rot
-  have hCX : C ⊆ X := by
-    intro p hp
-    rw [Finset.mem_image] at hp
-    obtain ⟨t, _, rfl⟩ := hp
-    exact hc_mem t
-  have hC_snd : ∀ p ∈ X \ C, ∀ t : Fin r, p.2 ≠ (c t).2 := by
-    intro p hp t h2
-    rw [Finset.mem_sdiff] at hp
-    have heq : p = c t := hMax.1.1.2 p hp.1 (c t) (hc_mem t) h2
-    exact hp.2 (Finset.mem_image.mpr ⟨t, Finset.mem_univ t, heq.symm⟩)
-  have hC_fst : ∀ p ∈ X \ C, ∀ t : Fin r, p.1 ≠ (c t).1 := by
-    intro p hp t h1
-    rw [Finset.mem_sdiff] at hp
-    have heq : p = c t := hMax.1.1.1 p hp.1 (c t) (hc_mem t) h1
-    exact hp.2 (Finset.mem_image.mpr ⟨t, Finset.mem_univ t, heq.symm⟩)
-  let Y : Finset (Fin N × Fin M) := (X \ C) ∪ R
-  have hDisjYR : Disjoint (X \ C) R := by
-    rw [Finset.disjoint_left]
-    intro p hpXC hpR
-    rw [Finset.mem_image] at hpR
-    obtain ⟨t, _, rfl⟩ := hpR
-    exact hC_snd _ hpXC t rfl
-  have hY : IsMatchingOn A B Y := by
-    refine ⟨⟨?_, ?_⟩, ?_⟩
-    · intro a ha b hb hab
-      rw [Finset.mem_union] at ha hb
-      rcases ha with haXC | haR <;> rcases hb with hbXC | hbR
-      · exact hMax.1.1.1 a (Finset.mem_sdiff.mp haXC).1 b (Finset.mem_sdiff.mp hbXC).1 hab
-      · exfalso
-        rw [Finset.mem_image] at hbR
-        obtain ⟨t, _, rfl⟩ := hbR
-        dsimp [rot] at hab
-        rw [← hc_next t] at hab
-        exact hC_fst a haXC (next t) hab
-      · exfalso
-        rw [Finset.mem_image] at haR
-        obtain ⟨t, _, rfl⟩ := haR
-        dsimp [rot] at hab
-        rw [← hc_next t] at hab
-        exact hC_fst b hbXC (next t) hab.symm
-      · rw [Finset.mem_image] at haR hbR
-        obtain ⟨s, _, rfl⟩ := haR
-        obtain ⟨t, _, rfl⟩ := hbR
-        dsimp [rot] at hab
-        rw [← hc_next s, ← hc_next t] at hab
-        have hcn : c (next s) = c (next t) :=
-          hMax.1.1.1 _ (hc_mem (next s)) _ (hc_mem (next t)) hab
-        have hns : next s = next t := hc_inj hcn
-        have hst : s = t := by
-          apply Fin.ext
-          have hmod : (s.1 + 1) % r = (t.1 + 1) % r := congrArg Fin.val hns
-          by_cases hs1 : s.1 + 1 = r <;> by_cases ht1 : t.1 + 1 = r
-          · omega
-          · have hlt : t.1 + 1 < r := lt_of_le_of_ne t.2 ht1
-            rw [hs1, Nat.mod_self, Nat.mod_eq_of_lt hlt] at hmod
-            omega
-          · have hlt : s.1 + 1 < r := lt_of_le_of_ne s.2 hs1
-            rw [ht1, Nat.mod_self, Nat.mod_eq_of_lt hlt] at hmod
-            omega
-          · have hs_lt : s.1 + 1 < r := lt_of_le_of_ne s.2 hs1
-            have ht_lt : t.1 + 1 < r := lt_of_le_of_ne t.2 ht1
-            rw [Nat.mod_eq_of_lt hs_lt, Nat.mod_eq_of_lt ht_lt] at hmod
-            omega
-        rw [hst]
-    · intro a ha b hb hab
-      rw [Finset.mem_union] at ha hb
-      rcases ha with haXC | haR <;> rcases hb with hbXC | hbR
-      · exact hMax.1.1.2 a (Finset.mem_sdiff.mp haXC).1 b (Finset.mem_sdiff.mp hbXC).1 hab
-      · exfalso
-        rw [Finset.mem_image] at hbR
-        obtain ⟨t, _, rfl⟩ := hbR
-        exact hC_snd a haXC t hab
-      · exfalso
-        rw [Finset.mem_image] at haR
-        obtain ⟨t, _, rfl⟩ := haR
-        exact hC_snd b hbXC t hab.symm
-      · rw [Finset.mem_image] at haR hbR
-        obtain ⟨s, _, rfl⟩ := haR
-        obtain ⟨t, _, rfl⟩ := hbR
-        have hst : s = t := hc_inj (hMax.1.1.2 (c s) (hc_mem s) (c t) (hc_mem t) hab)
-        rw [hst]
-    · intro p hp
-      rw [Finset.mem_union] at hp
-      rcases hp with hpXC | hpR
-      · exact hMax.1.2 p (Finset.mem_sdiff.mp hpXC).1
-      · rw [Finset.mem_image] at hpR
-        obtain ⟨t, _, rfl⟩ := hpR
-        exact ⟨(hMax.1.2 (f (c t)) (hf_mem (hc_mem t))).1, (hMax.1.2 (c t) (hc_mem t)).2⟩
-  have hSumC : matchingWeight v C = ∑ t : Fin r, v (c t).1 (c t).2 := by
-    unfold matchingWeight
-    rw [Finset.sum_image (fun s _ t _ h => hc_inj h)]
-  have hSumR : matchingWeight v R = ∑ t : Fin r, v (f (c t)).1 (c t).2 := by
-    unfold matchingWeight
-    rw [Finset.sum_image (fun s _ t _ h => hrot_inj h)]
-  have hCLtR : matchingWeight v C < matchingWeight v R := by
-    rw [hSumC, hSumR]
-    have : Nonempty (Fin r) := ⟨⟨0, hr_pos⟩⟩
-    exact Finset.sum_lt_sum (fun t _ => (hf_lt (hc_mem t)).le)
-      ⟨⟨0, hr_pos⟩, Finset.mem_univ _, hf_lt (hc_mem ⟨0, hr_pos⟩)⟩
-  have hSumX : matchingWeight v X = matchingWeight v (X \ C) + matchingWeight v C := by
-    unfold matchingWeight
-    rw [← Finset.sum_sdiff hCX, add_comm]
-  have hSumY : matchingWeight v Y = matchingWeight v (X \ C) + matchingWeight v R := by
-    unfold matchingWeight
-    exact Finset.sum_union hDisjYR
-  have hLe := hMax.2 Y hY
-  linarith
-
-private lemma validRunSeq_congr {N M : ℕ} (v : Fin N → Fin M → ℝ)
-    (A : Finset (Fin N)) (L : List (Fin M)) (win win' : Fin M → Option (Fin N))
-    (hAgree : ∀ k ∈ L, win k = win' k) (hSeq : ValidRunSeq v A L win') :
-    ValidRunSeq v A L win := by
-  induction L generalizing A with
-  | nil => trivial
-  | cons k ks ih =>
-    obtain ⟨hk, hks⟩ := hSeq
-    have hkwin : win k = win' k := hAgree k List.mem_cons_self
-    refine ⟨?_, ?_⟩
-    · simpa only [hkwin] using hk
-    · rw [hkwin]
-      exact ih (match win' k with | none => A | some w => A.erase w)
-        (fun m hm => hAgree m (List.mem_cons_of_mem k hm)) hks
-
-private lemma exists_validRunSeq_of_maxMatchingOn {N M : ℕ} (v : Fin N → Fin M → ℝ)
-    (hv : ∀ i j, 0 ≤ v i j) :
-    ∀ (n : ℕ) (A : Finset (Fin N)) (B : Finset (Fin M)) (X : Finset (Fin N × Fin M)),
-      B.card = n → IsMaxMatchingOn A B v X →
-      ∃ (L : List (Fin M)) (win : Fin M → Option (Fin N)),
-        L.Nodup ∧ (∀ j, j ∈ L ↔ j ∈ B) ∧ ValidRunSeq v A L win ∧
-        (∑ j ∈ B, match win j with | none => 0 | some w => v w j) = matchingWeight v X := by
-  classical
+open Classical in
+/-- The pairs of a maximum-weight matching can be listed so that each pair's bidder is a highest
+bidder for its item among the bidders not listed before it. -/
+theorem order (v : Fin N → Fin M → ℝ) (X : Finset (Fin N × Fin M)) (hX : IsMaxMatching v X) :
+    ∀ (n : ℕ) (S : Finset (Fin N × Fin M)), S.card = n → S ⊆ X →
+    ∃ L : List (Fin N × Fin M), L.Nodup ∧ L.toFinset = S ∧
+      ∀ (s : ℕ) (hs : s < L.length) (i : Fin N), (∀ q ∈ X \ S, q.1 ≠ i) →
+        (∀ q ∈ L.take s, q.1 ≠ i) → v i (L[s]).2 ≤ v (L[s]).1 (L[s]).2 := by
   intro n
   induction n with
   | zero =>
-    intro A B X hcard hMax
-    have hB : B = ∅ := Finset.card_eq_zero.mp hcard
-    subst hB
-    have hX : X = ∅ := by
-      rw [Finset.eq_empty_iff_forall_notMem]
-      intro p hp
-      exact (Finset.notMem_empty p.2) (hMax.1.2 p hp).2
-    subst hX
-    refine ⟨[], fun _ => none, List.nodup_nil, by simp, trivial, by simp [matchingWeight]⟩
+    intro S hS _
+    rw [Finset.card_eq_zero] at hS
+    subst hS
+    exact ⟨[], List.nodup_nil, by simp, fun s hs => by simp at hs⟩
   | succ n ih =>
-    intro A B X hcard hMax
-    have hBne : B.Nonempty := Finset.card_pos.mp (by omega)
-    by_cases hXne : X.Nonempty
-    · obtain ⟨p₀, hp₀X, hp₀Max⟩ := cycle_gives_strict_winner hMax hXne
-      obtain ⟨hp₀A, hp₀B⟩ := hMax.1.2 p₀ hp₀X
-      let A' := A.erase p₀.1
-      let B' := B.erase p₀.2
-      let X' := X.erase p₀
-      have hB'card : B'.card = n := by
-        rw [Finset.card_erase_of_mem hp₀B, hcard]; omega
-      have hMax' : IsMaxMatchingOn A' B' v X' := by
-        refine ⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩
-        · intro a ha b hb hab
-          exact hMax.1.1.1 a (Finset.mem_erase.mp ha).2 b (Finset.mem_erase.mp hb).2 hab
-        · intro a ha b hb hab
-          exact hMax.1.1.2 a (Finset.mem_erase.mp ha).2 b (Finset.mem_erase.mp hb).2 hab
+    intro S hS hSX
+    have hne : S.Nonempty := by
+      rw [← Finset.card_pos, hS]; exact Nat.succ_pos n
+    obtain ⟨p, hpS, hp⟩ := dominant v X hX S hSX hne
+    obtain ⟨L, hLnd, hLS, hL⟩ := ih (S.erase p) (by rw [Finset.card_erase_of_mem hpS, hS]; rfl)
+      ((Finset.erase_subset p S).trans hSX)
+    have hpL : p ∉ L := by
+      intro h
+      have := List.mem_toFinset.2 h
+      rw [hLS] at this
+      exact Finset.notMem_erase p S this
+    refine ⟨p :: L, List.nodup_cons.2 ⟨hpL, hLnd⟩, ?_, ?_⟩
+    · rw [List.toFinset_cons, hLS, Finset.insert_erase hpS]
+    · intro s hs i hi1 hi2
+      cases s with
+      | zero => exact hp i hi1
+      | succ s =>
+        simp only [List.getElem_cons_succ]
+        apply hL s (by simpa using hs) i
         · intro q hq
-          obtain ⟨hqne, hqX⟩ := Finset.mem_erase.mp hq
-          obtain ⟨hqA, hqB⟩ := hMax.1.2 q hqX
-          refine ⟨Finset.mem_erase.mpr ⟨fun h => hqne (hMax.1.1.1 q hqX p₀ hp₀X h), hqA⟩,
-            Finset.mem_erase.mpr ⟨fun h => hqne (hMax.1.1.2 q hqX p₀ hp₀X h), hqB⟩⟩
-        · intro Y hY
-          let Y' := insert p₀ Y
-          have hY' : IsMatchingOn A B Y' := by
-            refine ⟨⟨?_, ?_⟩, ?_⟩
-            · intro a ha b hb hab
-              rw [Finset.mem_insert] at ha hb
-              rcases ha with rfl | haY <;> rcases hb with rfl | hbY
-              · rfl
-              · exact absurd hab.symm (Finset.mem_erase.mp (hY.2 b hbY).1).1
-              · exact absurd hab (Finset.mem_erase.mp (hY.2 a haY).1).1
-              · exact hY.1.1 a haY b hbY hab
-            · intro a ha b hb hab
-              rw [Finset.mem_insert] at ha hb
-              rcases ha with rfl | haY <;> rcases hb with rfl | hbY
-              · rfl
-              · exact absurd hab.symm (Finset.mem_erase.mp (hY.2 b hbY).2).1
-              · exact absurd hab (Finset.mem_erase.mp (hY.2 a haY).2).1
-              · exact hY.1.2 a haY b hbY hab
-            · intro q hq
-              rw [Finset.mem_insert] at hq
-              rcases hq with rfl | hqY
-              · exact ⟨hp₀A, hp₀B⟩
-              · exact ⟨Finset.mem_of_mem_erase (hY.2 q hqY).1,
-                  Finset.mem_of_mem_erase (hY.2 q hqY).2⟩
-          have hp₀NotY : p₀ ∉ Y := fun hmem =>
-            (Finset.mem_erase.mp (hY.2 p₀ hmem).1).1 rfl
-          have hLe := hMax.2 Y' hY'
-          unfold matchingWeight at hLe ⊢
-          dsimp [X']
-          rw [Finset.sum_insert hp₀NotY] at hLe
-          rw [Finset.sum_erase_eq_sub hp₀X]
-          linarith
-      obtain ⟨L', win', hNodup', hMem', hSeq', hSum'⟩ := ih A' B' X' hB'card hMax'
-      let win : Fin M → Option (Fin N) := fun j => if j = p₀.2 then some p₀.1 else win' j
-      have hNotMemL' : p₀.2 ∉ L' := by
-        rw [hMem']
-        exact Finset.notMem_erase p₀.2 B
-      have hSeqCongr : ValidRunSeq v A' L' win :=
-        validRunSeq_congr v A' L' win win'
-          (fun k hk => if_neg (fun heq : k = p₀.2 => hNotMemL' (heq ▸ hk))) hSeq'
-      refine ⟨p₀.2 :: L', win, List.nodup_cons.mpr ⟨hNotMemL', hNodup'⟩, ?_, ?_, ?_⟩
-      · intro j
-        rw [List.mem_cons, hMem', Finset.mem_erase]
-        constructor
-        · rintro (rfl | ⟨_, hjB⟩)
-          · exact hp₀B
-          · exact hjB
-        · intro hjB
-          by_cases hj : j = p₀.2
-          · exact Or.inl hj
-          · exact Or.inr ⟨hj, hjB⟩
-      · refine ⟨?_, ?_⟩
-        · simp only [win, ↓reduceIte]
-          exact ⟨hp₀A, hp₀Max⟩
-        · simpa [win, A'] using hSeqCongr
-      · have hB_eq : B = insert p₀.2 B' := (Finset.insert_erase hp₀B).symm
-        conv_lhs => rw [hB_eq, Finset.sum_insert (Finset.notMem_erase p₀.2 B)]
-        have hSumCongr : (∑ j ∈ B', match win j with | none => 0 | some w => v w j) =
-            ∑ j ∈ B', match win' j with | none => 0 | some w => v w j := by
-          refine Finset.sum_congr rfl fun j hj => ?_
-          have hne : j ≠ p₀.2 := (Finset.mem_erase.mp hj).1
-          simp [win, hne]
-        rw [hSumCongr, hSum']
-        simp only [win, ↓reduceIte]
-        unfold matchingWeight
-        rw [Finset.sum_erase_eq_sub hp₀X]
-        ring
-    · rw [Finset.not_nonempty_iff_eq_empty] at hXne
-      subst hXne
-      obtain ⟨j₀, hj₀B⟩ := hBne
-      have hv_zero : ∀ i ∈ A, ∀ j ∈ B, v i j = 0 := by
-        intro i hiA j hjB
-        have hSing : IsMatchingOn A B {(i, j)} := by
-          refine ⟨⟨by simp, by simp⟩, by simp [hiA, hjB]⟩
-        have hLe := hMax.2 {(i, j)} hSing
-        simp [matchingWeight] at hLe
-        exact le_antisymm hLe (hv i j)
-      let B' := B.erase j₀
-      have hB'card : B'.card = n := by
-        rw [Finset.card_erase_of_mem hj₀B, hcard]; omega
-      by_cases hAne : A.Nonempty
-      · obtain ⟨w₀, hw₀A⟩ := hAne
-        let A' := A.erase w₀
-        have hMax' : IsMaxMatchingOn A' B' v ∅ := by
-          refine ⟨⟨⟨by simp, by simp⟩, by simp⟩, fun Y hY => ?_⟩
-          have hY_AB : IsMatchingOn A B Y :=
-            ⟨hY.1, fun q hq => ⟨Finset.mem_of_mem_erase (hY.2 q hq).1,
-              Finset.mem_of_mem_erase (hY.2 q hq).2⟩⟩
-          exact hMax.2 Y hY_AB
-        obtain ⟨L', win', hNodup', hMem', hSeq', hSum'⟩ := ih A' B' ∅ hB'card hMax'
-        let win : Fin M → Option (Fin N) := fun j => if j = j₀ then some w₀ else win' j
-        have hNotMemL' : j₀ ∉ L' := by rw [hMem']; exact Finset.notMem_erase j₀ B
-        have hSeqCongr : ValidRunSeq v A' L' win :=
-          validRunSeq_congr v A' L' win win'
-            (fun k hk => if_neg (fun heq : k = j₀ => hNotMemL' (heq ▸ hk))) hSeq'
-        refine ⟨j₀ :: L', win, List.nodup_cons.mpr ⟨hNotMemL', hNodup'⟩, ?_, ?_, ?_⟩
-        · intro j
-          rw [List.mem_cons, hMem', Finset.mem_erase]
-          constructor
-          · rintro (rfl | ⟨_, hjB⟩)
-            · exact hj₀B
-            · exact hjB
-          · intro hjB
-            by_cases hj : j = j₀
-            · exact Or.inl hj
-            · exact Or.inr ⟨hj, hjB⟩
-        · refine ⟨?_, ?_⟩
-          · simp only [win, ↓reduceIte]
-            refine ⟨hw₀A, fun i hiA => ?_⟩
-            rw [hv_zero i hiA j₀ hj₀B, hv_zero w₀ hw₀A j₀ hj₀B]
-          · simpa [win, A'] using hSeqCongr
-        · have hB_eq : B = insert j₀ B' := (Finset.insert_erase hj₀B).symm
-          conv_lhs => rw [hB_eq, Finset.sum_insert (Finset.notMem_erase j₀ B)]
-          have hSumCongr : (∑ j ∈ B', match win j with | none => 0 | some w => v w j) =
-              ∑ j ∈ B', match win' j with | none => 0 | some w => v w j := by
-            refine Finset.sum_congr rfl fun j hj => ?_
-            simp [win, (Finset.mem_erase.mp hj).1]
-          rw [hSumCongr, hSum']
-          simp [win, hv_zero w₀ hw₀A j₀ hj₀B]
-      · rw [Finset.not_nonempty_iff_eq_empty] at hAne
-        subst hAne
-        have hMax' : IsMaxMatchingOn (∅ : Finset (Fin N)) B' v ∅ := by
-          refine ⟨⟨⟨by simp, by simp⟩, by simp⟩, fun Y hY => ?_⟩
-          have hY_AB : IsMatchingOn (∅ : Finset (Fin N)) B Y :=
-            ⟨hY.1, fun q hq => ⟨(hY.2 q hq).1, Finset.mem_of_mem_erase (hY.2 q hq).2⟩⟩
-          exact hMax.2 Y hY_AB
-        obtain ⟨L', win', hNodup', hMem', hSeq', hSum'⟩ := ih ∅ B' ∅ hB'card hMax'
-        let win : Fin M → Option (Fin N) := fun j => if j = j₀ then none else win' j
-        have hNotMemL' : j₀ ∉ L' := by rw [hMem']; exact Finset.notMem_erase j₀ B
-        have hSeqCongr : ValidRunSeq v (∅ : Finset (Fin N)) L' win :=
-          validRunSeq_congr v (∅ : Finset (Fin N)) L' win win'
-            (fun k hk => if_neg (fun heq : k = j₀ => hNotMemL' (heq ▸ hk))) hSeq'
-        refine ⟨j₀ :: L', win, List.nodup_cons.mpr ⟨hNotMemL', hNodup'⟩, ?_, ?_, ?_⟩
-        · intro j
-          rw [List.mem_cons, hMem', Finset.mem_erase]
-          constructor
-          · rintro (rfl | ⟨_, hjB⟩)
-            · exact hj₀B
-            · exact hjB
-          · intro hjB
-            by_cases hj : j = j₀
-            · exact Or.inl hj
-            · exact Or.inr ⟨hj, hjB⟩
-        · refine ⟨?_, ?_⟩
-          · simp [win]
-          · simpa [win] using hSeqCongr
-        · have hB_eq : B = insert j₀ B' := (Finset.insert_erase hj₀B).symm
-          conv_lhs => rw [hB_eq, Finset.sum_insert (Finset.notMem_erase j₀ B)]
-          have hSumCongr : (∑ j ∈ B', match win j with | none => 0 | some w => v w j) =
-              ∑ j ∈ B', match win' j with | none => 0 | some w => v w j := by
-            refine Finset.sum_congr rfl fun j hj => ?_
-            simp [win, (Finset.mem_erase.mp hj).1]
-          rw [hSumCongr, hSum']
-          simp [win]
+          rcases Finset.mem_sdiff.1 hq with ⟨hqX, hqS⟩
+          by_cases hqp : q = p
+          · subst hqp
+            exact hi2 q (by simp)
+          · exact hi1 q (Finset.mem_sdiff.2 ⟨hqX, fun h => hqS (Finset.mem_erase.2 ⟨hqp, h⟩)⟩)
+        · intro q hq
+          exact hi2 q (by simp [hq])
 
-private lemma validRunSeq_to_validAuctionRun {N M : ℕ} (v : Fin N → Fin M → ℝ)
-    (L : List (Fin M)) (hNodup : L.Nodup) (hMem : ∀ j, j ∈ L ↔ j ∈ (Finset.univ : Finset (Fin M)))
-    (win : Fin M → Option (Fin N)) (hSeq : ValidRunSeq v Finset.univ L win) :
-    ∃ (σ : Equiv.Perm (Fin M)) (winners : Fin M → Option (Fin N)),
-      ValidAuctionRun v σ winners ∧
-      auctionRevenue v σ winners = ∑ j : Fin M, match win j with | none => 0 | some w => v w j := by
-  classical
-  have hLen : L.length = M := by
-    rw [← List.toFinset_card_of_nodup hNodup]
-    have hEq : L.toFinset = Finset.univ := by
-      ext j
-      rw [List.mem_toFinset, hMem j]
-    rw [hEq, Finset.card_fin]
-  let f : Fin M → Fin M := fun t => L[t.1]'(by omega)
-  have hf_inj : Function.Injective f := by
-    intro s t hst
-    apply Fin.ext
-    exact (List.Nodup.getElem_inj_iff hNodup).mp hst
-  have hf_bij : Function.Bijective f := (Fintype.bijective_iff_injective_and_card f).mpr ⟨hf_inj, rfl⟩
-  let σ : Equiv.Perm (Fin M) := Equiv.ofBijective f hf_bij
-  let winners : Fin M → Option (Fin N) := fun t => win (σ t)
-  have hDropState : ∀ (k : ℕ), k ≤ M →
-      ∃ A : Finset (Fin N),
-        (∀ i : Fin N, i ∈ A ↔ ∀ s : Fin M, s.1 < k → winners s ≠ some i) ∧
-        ValidRunSeq v A (L.drop k) win := by
-    intro k
-    induction k with
-    | zero =>
-      intro _
-      refine ⟨Finset.univ, by simp, ?_⟩
-      simpa using hSeq
-    | succ k ih =>
-      intro hk
-      have hk_lt : k < M := Nat.lt_of_succ_le hk
-      obtain ⟨A, hA, hSeqK⟩ := ih hk_lt.le
-      have hDropEq : L.drop k = L[k]'(by omega) :: L.drop (k + 1) :=
-        List.drop_eq_getElem_cons (by omega)
-      rw [hDropEq] at hSeqK
-      let tk : Fin M := ⟨k, hk_lt⟩
-      have hσk : σ tk = L[k]'(by omega) := by
-        simp [σ, f, tk]
-      let A' := match winners tk with | none => A | some w => A.erase w
-      refine ⟨A', ?_, ?_⟩
-      · intro i
-        have hSplit : (∀ s : Fin M, s.1 < k + 1 → winners s ≠ some i) ↔
-            (∀ s : Fin M, s.1 < k → winners s ≠ some i) ∧ winners tk ≠ some i := by
-          constructor
-          · intro h
-            exact ⟨fun s hs => h s (Nat.lt_succ_of_lt hs), h tk (Nat.lt_succ_self k)⟩
-          · rintro ⟨h1, h2⟩ s hs
-            rcases Nat.lt_succ_iff_lt_or_eq.mp hs with hlt | heq
-            · exact h1 s hlt
-            · have hst : s = tk := Fin.ext heq
-              exact hst ▸ h2
-        rw [hSplit, ← hA i]
-        dsimp [A']
-        cases hwk : winners tk with
-        | none => simp
-        | some w =>
-          rw [Finset.mem_erase, ne_comm]
-          simp [and_comm]
-      · have hSeqK' := hSeqK.2
-        dsimp [A', winners]
-        rw [hσk]
-        exact hSeqK'
-  refine ⟨σ, winners, ?_, ?_⟩
-  · intro t
-    obtain ⟨A, hA, hSeqT⟩ := hDropState t.1 t.2.le
-    have hDropEq : L.drop t.1 = L[t.1]'(by omega) :: L.drop (t.1 + 1) :=
-      List.drop_eq_getElem_cons (by omega)
-    rw [hDropEq] at hSeqT
-    have hHead := hSeqT.1
-    have hσt : σ t = L[t.1]'(by omega) := by
-      simp [σ, f]
-    rw [← hσt] at hHead
-    change (match winners t with
-      | none => A = ∅
-      | some w => w ∈ A ∧ ∀ i ∈ A, v i (σ t) ≤ v w (σ t)) at hHead
-    cases hwt : winners t with
-    | none =>
-      rw [hwt] at hHead
-      intro i
-      by_contra hNo
-      push Not at hNo
-      have hiA : i ∈ A := (hA i).mpr hNo
-      rw [hHead] at hiA
-      exact Finset.notMem_empty i hiA
-    | some w =>
-      rw [hwt] at hHead
-      refine ⟨(hA w).mp hHead.1, fun i hi => hHead.2 i ((hA i).mpr hi)⟩
-  · unfold auctionRevenue
-    dsimp [winners]
-    exact Equiv.sum_comp σ (fun j => match win j with | none => 0 | some w => v w j)
+end MO179206
 
-end OMA.Proof_mo_179206
-
+open MO179206 Classical in
 theorem OMA.solution : type_of% @OMA.S_mo_179206.main := by
   intro N M v hv
-  obtain ⟨X, hMax⟩ := OMA.Proof_mo_179206.exists_max_matching v
-  refine ⟨X, hMax, fun σ winners hRun => OMA.Proof_mo_179206.upper_bound v hMax σ winners hRun, ?_⟩
-  have hMaxOn : OMA.Proof_mo_179206.IsMaxMatchingOn Finset.univ Finset.univ v X :=
-    ⟨⟨hMax.1, fun p _ => ⟨Finset.mem_univ _, Finset.mem_univ _⟩⟩,
-      fun Y hY => hMax.2 Y hY.1⟩
-  obtain ⟨L, win, hNodup, hMem, hSeq, hSum⟩ :=
-    OMA.Proof_mo_179206.exists_validRunSeq_of_maxMatchingOn v hv M Finset.univ Finset.univ X
-      (Finset.card_fin M) hMaxOn
-  obtain ⟨σ, winners, hRun, hRev⟩ :=
-    OMA.Proof_mo_179206.validRunSeq_to_validAuctionRun v L hNodup hMem win hSeq
-  exact ⟨σ, winners, hRun, hRev.trans hSum⟩
+  -- a maximum-weight matching of maximum size among those
+  have hmatch_ne : (Finset.univ.filter (fun Y : Finset (Fin N × Fin M) => IsMatching Y)).Nonempty :=
+    ⟨∅, by simp [IsMatching]⟩
+  obtain ⟨X0, hX0, hX0max⟩ := Finset.exists_max_image _ (matchingWeight v) hmatch_ne
+  simp only [Finset.mem_filter, Finset.mem_univ, true_and] at hX0 hX0max
+  have hmax_ne : (Finset.univ.filter (fun Y : Finset (Fin N × Fin M) => IsMaxMatching v Y)).Nonempty :=
+    ⟨X0, by simpa using ⟨hX0, hX0max⟩⟩
+  obtain ⟨X, hX, hXcard⟩ := Finset.exists_max_image _ Finset.card hmax_ne
+  simp only [Finset.mem_filter, Finset.mem_univ, true_and] at hX hXcard
+  obtain ⟨⟨hX1, hX2⟩, hXmax⟩ := hX
+  -- saturation: every bidder or every item is matched
+  have hsat : (∀ i : Fin N, ∃ q ∈ X, q.1 = i) ∨ (∀ j : Fin M, ∃ q ∈ X, q.2 = j) := by
+    by_contra h
+    push Not at h
+    obtain ⟨⟨i, hi⟩, ⟨j, hj⟩⟩ := h
+    have hnot : ((i, j) : Fin N × Fin M) ∉ X := fun h => hi _ h rfl
+    have hm : IsMatching (insert (i, j) X) := by
+      constructor
+      · intro a ha b hb hab
+        rcases Finset.mem_insert.1 ha with rfl | ha <;> rcases Finset.mem_insert.1 hb with rfl | hb
+        · rfl
+        · exact absurd hab.symm (hi b hb)
+        · exact absurd hab (hi a ha)
+        · exact hX1 a ha b hb hab
+      · intro a ha b hb hab
+        rcases Finset.mem_insert.1 ha with rfl | ha <;> rcases Finset.mem_insert.1 hb with rfl | hb
+        · rfl
+        · exact absurd hab.symm (hj b hb)
+        · exact absurd hab (hj a ha)
+        · exact hX2 a ha b hb hab
+    have hw : matchingWeight v X ≤ matchingWeight v (insert (i, j) X) := by
+      unfold matchingWeight
+      rw [Finset.sum_insert hnot]
+      linarith [hv i j]
+    have := hXcard (insert (i, j) X) ⟨hm, fun Z hZ => (hXmax Z hZ).trans hw⟩
+    rw [Finset.card_insert_of_notMem hnot] at this
+    omega
+  have hXM : IsMaxMatching v X := ⟨⟨hX1, hX2⟩, hXmax⟩
+  refine ⟨X, hXM, ?_, ?_⟩
+  · -- every run is a matching
+    intro σ w hrun
+    set D : Fin M → Finset (Fin N × Fin M) :=
+      fun t => ((w t).map (fun b => (b, σ t))).toFinset with hD
+    have hmemD : ∀ t p, p ∈ D t ↔ ∃ b, w t = some b ∧ p = (b, σ t) := by
+      intro t p
+      simp only [hD, Option.mem_toFinset, Option.mem_def, Option.map_eq_some_iff]
+      constructor
+      · rintro ⟨b, hb, rfl⟩; exact ⟨b, hb, rfl⟩
+      · rintro ⟨b, hb, rfl⟩; exact ⟨b, hb, rfl⟩
+    have hdisj : Set.PairwiseDisjoint (↑(Finset.univ : Finset (Fin M))) D := by
+      intro s _ t _ hst
+      rw [Function.onFun, Finset.disjoint_left]
+      intro p hps hpt
+      obtain ⟨b, -, rfl⟩ := (hmemD s p).1 hps
+      obtain ⟨c, -, hc⟩ := (hmemD t _).1 hpt
+      exact hst (σ.injective (congrArg Prod.snd hc))
+    have hwin : ∀ s t b, w s = some b → w t = some b → s = t := by
+      intro s t b hs ht
+      by_contra hst
+      rcases lt_or_gt_of_ne hst with h | h
+      · have := hrun t
+        rw [ht] at this
+        exact this.1 s h hs
+      · have := hrun s
+        rw [hs] at this
+        exact this.1 t h ht
+    have hYm : IsMatching (Finset.univ.biUnion D) := by
+      constructor
+      · intro a ha c hc hac
+        obtain ⟨s, -, has⟩ := Finset.mem_biUnion.1 ha
+        obtain ⟨t, -, hct⟩ := Finset.mem_biUnion.1 hc
+        obtain ⟨b, hb, rfl⟩ := (hmemD s a).1 has
+        obtain ⟨b', hb', rfl⟩ := (hmemD t c).1 hct
+        simp only at hac
+        subst hac
+        rw [hwin s t b hb hb']
+      · intro a ha c hc hac
+        obtain ⟨s, -, has⟩ := Finset.mem_biUnion.1 ha
+        obtain ⟨t, -, hct⟩ := Finset.mem_biUnion.1 hc
+        obtain ⟨b, hb, rfl⟩ := (hmemD s a).1 has
+        obtain ⟨b', hb', rfl⟩ := (hmemD t c).1 hct
+        simp only at hac
+        have hst := σ.injective hac
+        subst hst
+        rw [hb] at hb'
+        cases hb'
+        rfl
+    have hrev : auctionRevenue v σ w = matchingWeight v (Finset.univ.biUnion D) := by
+      unfold auctionRevenue matchingWeight
+      rw [Finset.sum_biUnion hdisj]
+      refine Finset.sum_congr rfl (fun t _ => ?_)
+      simp only [hD]
+      cases w t <;> simp
+    rw [hrev]
+    exact hXmax _ hYm
+  · -- the ordering built from `order`
+    obtain ⟨L, hLnd, hLX, hL⟩ := order v X hXM X.card X rfl le_rfl
+    have hLmem : ∀ q, q ∈ L ↔ q ∈ X := fun q => by rw [← hLX, List.mem_toFinset]
+    have hsdiff : ∀ i : Fin N, ∀ q ∈ X \ X, q.1 ≠ i := by simp
+    set R : List (Fin M) :=
+      ((Finset.univ : Finset (Fin M)).filter (fun j => j ∉ X.image Prod.snd)).toList with hR
+    set ℓ : List (Fin M) := L.map Prod.snd ++ R with hℓ
+    have hnd : ℓ.Nodup := by
+      rw [hℓ, List.nodup_append]
+      refine ⟨?_, Finset.nodup_toList _, ?_⟩
+      · refine List.Nodup.map_on (fun x hx y hy hxy => ?_) hLnd
+        exact hX2 x ((hLmem x).1 hx) y ((hLmem y).1 hy) hxy
+      · intro a ha b hb hab
+        subst hab
+        obtain ⟨q, hq, rfl⟩ := List.mem_map.1 ha
+        rw [hR, Finset.mem_toList, Finset.mem_filter] at hb
+        exact hb.2 (Finset.mem_image_of_mem _ ((hLmem q).1 hq))
+    have hall : ∀ j : Fin M, j ∈ ℓ := by
+      intro j
+      rw [hℓ, List.mem_append]
+      by_cases hj : j ∈ X.image Prod.snd
+      · obtain ⟨q, hq, rfl⟩ := Finset.mem_image.1 hj
+        exact Or.inl (List.mem_map_of_mem ((hLmem q).2 hq))
+      · right
+        rw [hR, Finset.mem_toList, Finset.mem_filter]
+        exact ⟨Finset.mem_univ _, hj⟩
+    set e := List.Nodup.getEquivOfForallMemList ℓ hnd hall
+    have hlen : ℓ.length = M := by simpa using Fintype.card_congr e
+    set σ : Equiv.Perm (Fin M) := (finCongr hlen.symm).trans e with hσ
+    have hσt : ∀ t : Fin M, σ t = ℓ[t.1]'(by rw [hlen]; exact t.2) := by
+      intro t
+      simp [hσ, e]
+    have hkℓ : L.length ≤ ℓ.length := by simp [hℓ]
+    have hσL : ∀ (t : Fin M) (h : t.1 < L.length), σ t = (L[t.1]'h).2 := by
+      intro t h
+      rw [hσt]
+      simp only [hℓ]
+      rw [List.getElem_append_left (by simpa using h)]
+      simp
+    have hσR : ∀ t : Fin M, L.length ≤ t.1 → σ t ∉ X.image Prod.snd := by
+      intro t h hmem
+      obtain ⟨q, hq, hqt⟩ := Finset.mem_image.1 hmem
+      obtain ⟨s, hs, rfl⟩ := List.getElem_of_mem ((hLmem q).2 hq)
+      have hsM : s < M := by omega
+      have h1 : σ ⟨s, hsM⟩ = σ t := by rw [hσL ⟨s, hsM⟩ hs, hqt]
+      have h2 := congrArg Fin.val (σ.injective h1)
+      simp only at h2
+      omega
+    have hgetX : ∀ (s : ℕ) (h : s < L.length), L[s] ∈ X := fun s h => (hLmem _).1 (List.getElem_mem h)
+    refine ⟨σ, fun t => if h : t.1 < L.length then some (L[t.1]'h).1 else none, ?_, ?_⟩
+    · intro t
+      by_cases ht : t.1 < L.length
+      · simp only [dif_pos ht]
+        refine ⟨?_, ?_⟩
+        · intro s hst hs
+          have hs' : s.1 < L.length := lt_trans hst ht
+          rw [dif_pos hs'] at hs
+          have h1 := Option.some_injective _ hs
+          have h2 := hX1 _ (hgetX s.1 hs') _ (hgetX t.1 ht) h1
+          have h3 := (List.Nodup.getElem_inj_iff hLnd).1 h2
+          exact absurd h3 (Nat.ne_of_lt hst)
+        · intro i hi
+          rw [hσL t ht]
+          apply hL t.1 ht i (hsdiff i)
+          intro q hq
+          obtain ⟨s, hs, rfl⟩ := List.getElem_of_mem hq
+          have hs1 : s < t.1 := by simp at hs; omega
+          have hs2 : s < L.length := lt_trans hs1 ht
+          intro hqi
+          apply hi ⟨s, lt_of_lt_of_le hs1 (Nat.le_of_lt t.2)⟩ hs1
+          rw [dif_pos hs2]
+          simp [List.getElem_take, ← hqi]
+      · simp only [dif_neg ht]
+        intro i
+        rcases hsat with hb | hj
+        · obtain ⟨q, hq, rfl⟩ := hb i
+          obtain ⟨s, hs, rfl⟩ := List.getElem_of_mem ((hLmem q).2 hq)
+          have hsM : s < M := by omega
+          refine ⟨⟨s, hsM⟩, Fin.lt_def.2 (by show s < t.1; omega), ?_⟩
+          exact dif_pos hs
+        · exfalso
+          obtain ⟨q, hq, hqt⟩ := hj (σ t)
+          exact hσR t (by omega) (Finset.mem_image.2 ⟨q, hq, hqt⟩)
+    · -- the revenue of this run is the weight of `X`
+      unfold auctionRevenue matchingWeight
+      beta_reduce
+      refine (Finset.sum_congr rfl (g := fun t : Fin M =>
+          (fun n : ℕ => if h : n < L.length then v (L[n]'h).1 (L[n]'h).2 else 0) t.1)
+          (fun t _ => ?_)).trans ?_
+      · by_cases ht : t.1 < L.length
+        · simp only [dif_pos ht, hσL t ht]
+        · simp only [dif_neg ht]
+      rw [Fin.sum_univ_eq_sum_range (fun n : ℕ => if h : n < L.length then v (L[n]'h).1 (L[n]'h).2 else 0) M]
+      have hkM : L.length ≤ M := le_of_le_of_eq hkℓ hlen
+      rw [← Finset.sum_subset (Finset.range_subset_range.2 hkM) (fun n _ hn => by
+        simp only [Finset.mem_range] at hn
+        simp [hn])]
+      rw [← Fin.sum_univ_eq_sum_range (fun n : ℕ => if h : n < L.length then v (L[n]'h).1 (L[n]'h).2 else 0) L.length]
+      simp only [Fin.is_lt, dif_pos]
+      rw [Fin.sum_univ_fun_getElem L (fun q => v q.1 q.2), ← hLX, List.sum_toFinset _ hLnd]
